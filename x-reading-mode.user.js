@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         X/Twitter 極簡閱讀模式
 // @namespace    https://github.com/erisiss0/x-reading-mode
-// @version      1.0.0
-// @description  開啟 X 即進入置中單欄極簡閱讀模式，左／右／頂三側改為滑鼠靠邊自動滑出的懸浮抽屜，內頁於左下角提供極簡懸浮返回按鈕，並抑制廣告與互動雜訊。
+// @version      1.1.0
+// @description  開啟 X 即進入置中單欄極簡閱讀模式，左／右／頂三側改為滑鼠靠邊自動滑出的懸浮抽屜，內頁於左側提供可自由調整高度的極簡懸浮返回按鈕，並抑制廣告與互動雜訊。
 // @author       erisiss0
 // @homepageURL  https://github.com/erisiss0/x-reading-mode
 // @supportURL   https://github.com/erisiss0/x-reading-mode/issues
@@ -37,8 +37,8 @@
   // ==========================================================================
   // 1. Settings & Root State
   // ==========================================================================
-  const DEFAULTS = Object.freeze({ enabled: true, readingWidth: 960, fontScale: 1.05 });
-  const LIMITS = Object.freeze({ readingWidth: [680, 1200], fontScale: [1.0, 1.25] });
+  const DEFAULTS = Object.freeze({ enabled: true, readingWidth: 960, fontScale: 1.05, backBtnY: 0 });
+  const LIMITS = Object.freeze({ readingWidth: [680, 1200], fontScale: [1.0, 1.25], backBtnY: [0, 100] });
   const EXEMPT_PREFIXES = ['/messages', '/settings', '/i/chat'];
 
   const clampNum = (val, [min, max], def, digits = 0) => {
@@ -54,6 +54,7 @@
       : DEFAULTS.enabled,
     readingWidth: clampNum(GM_getValue('readingWidth', DEFAULTS.readingWidth), LIMITS.readingWidth, DEFAULTS.readingWidth),
     fontScale: clampNum(GM_getValue('fontScale', DEFAULTS.fontScale), LIMITS.fontScale, DEFAULTS.fontScale, 2),
+    backBtnY: clampNum(GM_getValue('backBtnY', DEFAULTS.backBtnY), LIMITS.backBtnY, DEFAULTS.backBtnY),
   };
 
   const saveSetting = (key, value) => {
@@ -80,6 +81,7 @@
     setAttr('data-tm-home', isHomePath() ? '1' : '0');
     setVar('--tm-reading-width', `${settings.readingWidth}px`);
     setVar('--tm-font-scale', String(settings.fontScale));
+    setVar('--tm-back-y', String(settings.backBtnY));
   };
 
   syncRootState();
@@ -101,6 +103,10 @@
   const CUSTOM_LIKES_ID = 'custom-likes-nav-item';
   const READING_TOGGLE_ID = 'tm-reading-toggle-nav-item';
   const FLOATING_BACK_ID = 'tm-floating-back-btn';
+  const BACK_POS_POPOVER_ID = 'tm-back-pos-popover';
+  const BACK_BTN_SIZE = 44;
+  const BACK_BTN_MARGIN = 20;
+  const DRAG_THRESHOLD_PX = 6;
 
   const EDGE_IDS = Object.freeze({ left: 'tm-edge-left', right: 'tm-edge-right', top: 'tm-edge-top' });
   const DRAWER_SELECTORS = Object.freeze({
@@ -272,16 +278,16 @@
     #${EDGE_IDS.right} { inset-block: 0; inset-inline-end: 0; inline-size: 14px; }
     #${EDGE_IDS.top}   { inset-block-start: 0; inset-inline: 0; margin-inline: auto; inline-size: min(var(--tm-reading-width, 960px), 100%); block-size: 14px; }
 
-    /* Floating back button (bottom-left, low-profile until hovered) */
+    /* Floating back button (left edge, user-adjustable height via slider or vertical drag) */
     #${FLOATING_BACK_ID} {
       position: fixed;
-      inset-block-end: 20px;
-      inset-inline-start: 20px;
+      inset-block-end: clamp(${BACK_BTN_MARGIN}px, calc(${BACK_BTN_MARGIN}px + (100dvh - ${BACK_BTN_MARGIN * 2 + BACK_BTN_SIZE}px) * var(--tm-back-y, 0) / 100), max(${BACK_BTN_MARGIN}px, calc(100dvh - ${BACK_BTN_MARGIN + BACK_BTN_SIZE}px)));
+      inset-inline-start: ${BACK_BTN_MARGIN}px;
       z-index: 880;
       display: grid;
       place-items: center;
-      inline-size: 44px;
-      block-size: 44px;
+      inline-size: ${BACK_BTN_SIZE}px;
+      block-size: ${BACK_BTN_SIZE}px;
       padding: 0;
       border-radius: 9999px;
       border: 1px solid light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.16));
@@ -292,12 +298,22 @@
       box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
       font-size: 20px;
       cursor: pointer;
+      touch-action: none;
+      user-select: none;
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
       scale: 0.92;
       transition: opacity 160ms ease, scale 160ms cubic-bezier(0.22, 1, 0.36, 1),
         background-color 160ms ease, box-shadow 160ms ease, visibility 160ms ease;
+    }
+    #${FLOATING_BACK_ID}[data-tm-dragging="1"] {
+      cursor: grabbing !important;
+      opacity: 1 !important;
+      scale: 1.06 !important;
+      background-color: light-dark(rgb(255 255 255 / 0.98), rgb(32 39 49 / 0.98)) !important;
+      box-shadow: 0 8px 24px rgb(0 0 0 / 0.3) !important;
+      transition: none !important;
     }
     :root[data-tm-reading="1"][data-tm-can-back="1"] #${FLOATING_BACK_ID} {
       opacity: 0.45;
@@ -322,6 +338,100 @@
       opacity: 0 !important;
       visibility: hidden !important;
       pointer-events: none !important;
+    }
+    :root[data-tm-back-preview="1"] #${FLOATING_BACK_ID} {
+      opacity: 1 !important;
+      visibility: visible !important;
+      pointer-events: auto !important;
+      scale: 1 !important;
+    }
+
+    /* Native popover slider for floating back button height */
+    #${BACK_POS_POPOVER_ID} {
+      position: fixed;
+      inset-inline-start: ${BACK_BTN_MARGIN + BACK_BTN_SIZE + 20}px;
+      inset-block-start: 50%;
+      translate: 0 -50%;
+      margin: 0;
+      inline-size: min(288px, calc(100vw - ${BACK_BTN_MARGIN * 2 + BACK_BTN_SIZE + 20}px));
+      padding: 16px 18px;
+      border-radius: 16px;
+      border: 1px solid light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.16));
+      color-scheme: light dark;
+      color: light-dark(#0f1419, #e7e9ea);
+      background-color: light-dark(rgb(255 255 255 / 0.94), rgb(22 27 34 / 0.94));
+      backdrop-filter: blur(16px);
+      box-shadow: 0 12px 36px rgb(0 0 0 / 0.28);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      overscroll-behavior: contain;
+      opacity: 1;
+      transition: opacity 150ms ease, scale 150ms cubic-bezier(0.22, 1, 0.36, 1), overlay 150ms allow-discrete, display 150ms allow-discrete;
+    }
+    @starting-style {
+      #${BACK_POS_POPOVER_ID}:popover-open {
+        opacity: 0;
+        scale: 0.96;
+      }
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-block-end: 12px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-value {
+      font-variant-numeric: tabular-nums;
+      color: light-dark(#1d9bf0, #58b8ff);
+      font-weight: 600;
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-range {
+      inline-size: 100%;
+      margin: 4px 0 6px;
+      accent-color: #1d9bf0;
+      cursor: pointer;
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: light-dark(#536471, #8b98a5);
+      margin-block-end: 12px;
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-hint {
+      margin: 0 0 12px;
+      font-size: 12px;
+      color: light-dark(#536471, #8b98a5);
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-btn {
+      padding: 6px 12px;
+      border-radius: 9999px;
+      border: 1px solid light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.18));
+      background: transparent;
+      color: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-btn:hover {
+      background-color: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.08));
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-btn-primary {
+      border-color: transparent;
+      background-color: light-dark(#0f1419, #eff3f4);
+      color: light-dark(#ffffff, #0f1419);
+    }
+    #${BACK_POS_POPOVER_ID} .tm-pos-btn-primary:hover {
+      opacity: 0.9;
     }
 
     /* Virtual-list stability & native CSS ad collapsing */
@@ -516,9 +626,35 @@
     }
   };
 
+  let suppressBackClick = false;
+  let backPosSliderEl = null;
+  let backPosValueEl = null;
+
+  const syncBackPosUi = () => {
+    if (backPosSliderEl) backPosSliderEl.value = String(settings.backBtnY);
+    if (backPosValueEl) backPosValueEl.textContent = `${settings.backBtnY}%`;
+  };
+
+  const applyBackBtnY = (pct, persist = false) => {
+    const clean = clampNum(pct, LIMITS.backBtnY, DEFAULTS.backBtnY);
+    settings.backBtnY = clean;
+    if (persist) GM_setValue('backBtnY', clean);
+    d.documentElement?.style.setProperty('--tm-back-y', String(clean));
+    syncBackPosUi();
+    if (persist) registerMenus();
+  };
+
   const onFloatingBackClick = e => {
     e.preventDefault();
     e.stopPropagation();
+    if (suppressBackClick) {
+      suppressBackClick = false;
+      return;
+    }
+    if (d.documentElement?.getAttribute('data-tm-back-preview') === '1'
+      && d.documentElement?.getAttribute('data-tm-can-back') !== '1') {
+      return;
+    }
     const nativeBtn = findNativeBackButton();
     if (nativeBtn?.isConnected) {
       nativeBtn.click();
@@ -543,13 +679,155 @@
       btn.id = FLOATING_BACK_ID;
       btn.type = 'button';
       btn.setAttribute('aria-label', BACK_LABEL);
-      btn.setAttribute('title', BACK_LABEL);
+      btn.setAttribute('title', `${BACK_LABEL}（可上下拖曳調整高度）`);
       btn.appendChild(createSvgIcon(ICONS.arrowLeft, true));
       d.body.appendChild(btn);
     }
+
+    let dragPointerId = null;
+    let dragStartY = 0;
+    let dragStartPct = settings.backBtnY;
+    let isDragging = false;
+
+    btn.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      dragPointerId = e.pointerId;
+      dragStartY = e.clientY;
+      dragStartPct = settings.backBtnY;
+      isDragging = false;
+      try { btn.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    }, { signal: rootSignal });
+
+    btn.addEventListener('pointermove', e => {
+      if (e.pointerId !== dragPointerId) return;
+      const dy = dragStartY - e.clientY;
+      if (!isDragging && Math.abs(dy) >= DRAG_THRESHOLD_PX) {
+        isDragging = true;
+        btn.dataset.tmDragging = '1';
+      }
+      if (!isDragging) return;
+      const travel = Math.max(1, w.innerHeight - BACK_BTN_MARGIN * 2 - BACK_BTN_SIZE);
+      applyBackBtnY(dragStartPct + (dy / travel) * 100, false);
+    }, { signal: rootSignal });
+
+    const finishDrag = (e, commit) => {
+      if (e.pointerId !== dragPointerId) return;
+      try { btn.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      dragPointerId = null;
+      if (!isDragging) return;
+      isDragging = false;
+      delete btn.dataset.tmDragging;
+      if (commit) {
+        suppressBackClick = true;
+        setTimeout(() => { suppressBackClick = false; }, 0);
+        applyBackBtnY(settings.backBtnY, true);
+      } else {
+        applyBackBtnY(dragStartPct, false);
+      }
+    };
+
+    btn.addEventListener('pointerup', e => finishDrag(e, true), { signal: rootSignal });
+    btn.addEventListener('pointercancel', e => finishDrag(e, false), { signal: rootSignal });
     btn.addEventListener('click', onFloatingBackClick, { signal: rootSignal });
     rootSignal.addEventListener('abort', () => btn.remove(), { once: true });
   };
+
+  const ensureBackPosPopover = () => {
+    let pop = d.getElementById(BACK_POS_POPOVER_ID);
+    if (pop) return pop;
+    if (!d.body) return null;
+
+    pop = d.createElement('div');
+    pop.id = BACK_POS_POPOVER_ID;
+    pop.setAttribute('popover', 'auto');
+    pop.setAttribute('role', 'region');
+    pop.setAttribute('aria-label', '調整懸浮返回按鈕高度');
+
+    const header = d.createElement('div');
+    header.className = 'tm-pos-header';
+    const title = d.createElement('span');
+    title.textContent = '懸浮返回按鈕高度';
+    const valEl = d.createElement('span');
+    valEl.className = 'tm-pos-value';
+    valEl.textContent = `${settings.backBtnY}%`;
+    header.append(title, valEl);
+
+    const slider = d.createElement('input');
+    slider.className = 'tm-pos-range';
+    slider.type = 'range';
+    slider.min = String(LIMITS.backBtnY[0]);
+    slider.max = String(LIMITS.backBtnY[1]);
+    slider.step = '1';
+    slider.value = String(settings.backBtnY);
+    slider.setAttribute('aria-label', '返回按鈕垂直高度百分比');
+
+    const ticks = d.createElement('div');
+    ticks.className = 'tm-pos-ticks';
+    ['底部 0%', '置中 50%', '頂部 100%'].forEach(txt => {
+      const s = d.createElement('span');
+      s.textContent = txt;
+      ticks.appendChild(s);
+    });
+
+    const hint = d.createElement('p');
+    hint.className = 'tm-pos-hint';
+    hint.textContent = '橫座標固定於左側；亦可直接上下拖曳按鈕微調。';
+
+    const actions = d.createElement('div');
+    actions.className = 'tm-pos-actions';
+    const resetBtn = d.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'tm-pos-btn';
+    resetBtn.textContent = '重設預設 (0%)';
+    const doneBtn = d.createElement('button');
+    doneBtn.type = 'button';
+    doneBtn.className = 'tm-pos-btn tm-pos-btn-primary';
+    doneBtn.textContent = '完成';
+    actions.append(resetBtn, doneBtn);
+
+    pop.append(header, slider, ticks, hint, actions);
+    d.body.appendChild(pop);
+
+    backPosSliderEl = slider;
+    backPosValueEl = valEl;
+
+    // Isolate X single-key shortcuts while interacting with the slider popover
+    const stopShortcut = e => { if (e.key !== 'Escape') e.stopPropagation(); };
+    pop.addEventListener('keydown', stopShortcut, { signal: rootSignal });
+    pop.addEventListener('keypress', stopShortcut, { signal: rootSignal });
+    pop.addEventListener('keyup', stopShortcut, { signal: rootSignal });
+
+    slider.addEventListener('input', () => applyBackBtnY(Number(slider.value), false), { signal: rootSignal });
+    slider.addEventListener('change', () => applyBackBtnY(Number(slider.value), true), { signal: rootSignal });
+    resetBtn.addEventListener('click', () => applyBackBtnY(DEFAULTS.backBtnY, true), { signal: rootSignal });
+    doneBtn.addEventListener('click', () => pop.hidePopover?.(), { signal: rootSignal });
+
+    pop.addEventListener('toggle', e => {
+      const rootEl = d.documentElement;
+      if (e.newState === 'open') {
+        rootEl?.setAttribute('data-tm-back-preview', '1');
+        syncBackPosUi();
+        slider.focus({ preventScroll: true });
+      } else {
+        rootEl?.removeAttribute('data-tm-back-preview');
+        applyBackBtnY(settings.backBtnY, true);
+      }
+    }, { signal: rootSignal });
+
+    rootSignal.addEventListener('abort', () => pop.remove(), { once: true });
+    return pop;
+  };
+
+  function openBackPositionPopover() {
+    const pop = ensureBackPosPopover();
+    if (!pop) return;
+    if (typeof pop.showPopover === 'function') {
+      if (pop.matches(':popover-open')) pop.hidePopover();
+      else pop.showPopover();
+    } else {
+      promptSetting('backBtnY', '設定懸浮返回按鈕高度（0=底，100=頂）', '%');
+    }
+  }
 
   const syncTopMetrics = (topEl = d.querySelector('[data-tm="top"]'), topSubEl = d.querySelector('[data-tm="top-sub"]')) => {
     const rootEl = d.documentElement;
@@ -1104,8 +1382,10 @@
       GM_registerMenuCommand(`${settings.enabled ? '✓' : '○'} 閱讀模式（目前：${settings.enabled ? '開啟' : '關閉'}）`, toggleReadingMode),
       GM_registerMenuCommand(`↔ 閱讀欄寬度：${settings.readingWidth}px`, () => promptSetting('readingWidth', '設定閱讀欄寬度', ' px')),
       GM_registerMenuCommand(`Aa 推文字級倍率：${settings.fontScale}`, () => promptSetting('fontScale', '設定推文字級倍率')),
+      GM_registerMenuCommand(`↕ 返回按鈕高度：${settings.backBtnY}%`, openBackPositionPopover),
       GM_registerMenuCommand('↺ 重設預設值', () => {
         Object.entries(DEFAULTS).forEach(([k, v]) => saveSetting(k, v));
+        syncBackPosUi();
         syncAll();
         registerMenus();
       }),
