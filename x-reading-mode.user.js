@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X/Twitter 極簡閱讀模式
 // @namespace    https://github.com/erisiss0/x-reading-mode
-// @version      1.2.1
+// @version      1.2.2
 // @description  開啟 X 即進入置中單欄極簡閱讀模式，左／右／頂三側改為滑鼠靠邊自動滑出的懸浮抽屜，內頁支援左側空白區點擊返回（窄視窗自動回退懸浮按鈕），並抑制廣告與互動雜訊。
 // @author       erisiss0
 // @homepageURL  https://github.com/erisiss0/x-reading-mode
@@ -144,6 +144,7 @@
     '/home', '/explore', '/notifications', '/messages', '/i/grok', '/i/bookmarks',
     '/jobs', '/lists', '/communities', '/premium', '/search', '/bookmarks', '/settings',
   ]);
+  const NEW_POSTS_PILL_RE = /^(?:(?:顯示|显示)\s*\d+\s*(?:則|则|篇|條|条)(?:新)?(?:貼文|帖子|推文)|查看新(?:貼文|帖子|推文)|Show\s+\d+\s+(?:new\s+)?(?:posts?|tweets?)|(?:See|View)\s+new\s+(?:posts?|tweets?)|\d+\s*件の(?:新しい)?(?:ポスト|ツイート)を表示|新しい(?:ポスト|ツイート)を表示)$/i;
 
   const ICONS = Object.freeze({
     heart: 'M17.06 3a5.7 5.7 0 0 1 4.81 3.16c.94 1.9.89 4.36-.54 6.98-1.42 2.61-4.2 5.4-8.83 8.09l-.5.29-.5-.3c-4.62-2.68-7.4-5.47-8.83-8.08S1.2 8.05 2.13 6.16a5.7 5.7 0 0 1 4.8-3.15c1.75-.09 3.56.6 5.07 2.15a6.6 6.6 0 0 1 5.06-2.15m-.1 2c-1.3-.06-2.86.55-4.15 2.3L12 8.4l-.81-1.1C9.9 5.55 8.35 4.94 7.04 5a3.7 3.7 0 0 0-3.12 2.05c-.6 1.2-.67 2.97.5 5.14 1.15 2.1 3.47 4.53 7.58 7 4.1-2.47 6.43-4.9 7.57-7 1.18-2.17 1.1-3.94.5-5.14A3.7 3.7 0 0 0 16.98 5',
@@ -605,6 +606,25 @@
     :root[data-tm-reading="1"][data-tm-home="1"] [data-tm-home-compose="1"] {
       display: none !important;
     }
+
+    /* Reposition floating "Show N posts" pill to top edge & dodge open top drawer */
+    :root[data-tm-reading="1"] [data-tm-new-posts="1"] {
+      position: fixed !important;
+      inset-block-start: 12px !important;
+      inset-inline-start: 50% !important;
+      inset-inline-end: auto !important;
+      inset-block-end: auto !important;
+      inline-size: fit-content !important;
+      max-inline-size: min(var(--tm-reading-width, 960px), calc(100vw - 32px)) !important;
+      margin: 0 !important;
+      transform: none !important;
+      translate: -50% 0 !important;
+      z-index: 880 !important;
+      transition: translate 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+    }
+    :root[data-tm-reading="1"][data-tm-drawer-top="open"] [data-tm-new-posts="1"] {
+      translate: -50% var(--tm-top-total-height, 0px) !important;
+    }
   `;
 
   if (typeof GM_addStyle === 'function') {
@@ -977,6 +997,11 @@
     if (rootEl.style.getPropertyValue('--tm-top-height') !== hVal) {
       rootEl.style.setProperty('--tm-top-height', hVal);
     }
+    const subH = topEl && topSubEl ? Math.round(topSubEl.getBoundingClientRect().height) : 0;
+    const totalVal = `${topH + subH}px`;
+    if (rootEl.style.getPropertyValue('--tm-top-total-height') !== totalVal) {
+      rootEl.style.setProperty('--tm-top-total-height', totalVal);
+    }
     const hasSub = topEl && topSubEl ? '1' : '0';
     if (rootEl.getAttribute('data-tm-has-top-sub') !== hasSub) {
       rootEl.setAttribute('data-tm-has-top-sub', hasSub);
@@ -1085,6 +1110,52 @@
     existing.forEach(el => { if (!wanted.has(el)) el.removeAttribute('data-tm-home-compose'); });
   };
 
+  const markNewPostsPill = () => {
+    const existing = d.querySelectorAll('[data-tm-new-posts="1"]');
+    if (!isReadingActive()) {
+      existing.forEach(el => el.removeAttribute('data-tm-new-posts'));
+      return;
+    }
+    const scope = d.querySelector('[data-testid="primaryColumn"], [data-tm="main"], main');
+    if (!scope) {
+      existing.forEach(el => el.removeAttribute('data-tm-new-posts'));
+      return;
+    }
+
+    const wanted = new Set();
+    const candidates = scope.querySelectorAll('button, [role="button"]');
+    for (const btn of candidates) {
+      if (btn.closest('article, [role="dialog"], [data-tm="left"], [data-tm="aside"], [data-tm="sidebar"], [data-tm="top"], [data-tm="top-sub"]')) continue;
+      const text = (btn.textContent || btn.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
+      if (!text || text.length > 48 || !NEW_POSTS_PILL_RE.test(text)) continue;
+
+      let target = btn;
+      let positioned = btn.getAttribute('data-tm-new-posts') === '1' ? btn : null;
+      for (let node = btn.parentElement; node && node !== scope; node = node.parentElement) {
+        if (node.querySelector('article, section, [role="tablist"], ul > li[data-index], [data-testid="cellInnerDiv"], header')) break;
+        if (node.getBoundingClientRect().height > 140) break;
+        if (node.getAttribute('data-tm-new-posts') === '1') {
+          positioned = node;
+          break;
+        }
+        const pos = node.style?.position || getComputedStyle(node).position;
+        if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') {
+          positioned = node;
+        }
+      }
+      if (positioned) target = positioned;
+      wanted.add(target);
+      break;
+    }
+
+    wanted.forEach(el => {
+      if (el.getAttribute('data-tm-new-posts') !== '1') el.setAttribute('data-tm-new-posts', '1');
+    });
+    existing.forEach(el => {
+      if (!wanted.has(el)) el.removeAttribute('data-tm-new-posts');
+    });
+  };
+
   const markLayout = () => {
     const found = findLayout();
     if (!found) {
@@ -1133,6 +1204,7 @@
     syncBackButtonState(found.top);
     if (found.legacy && found.primary && isReadingActive()) unlockTree(found.primary);
     markHomeCompose();
+    markNewPostsPill();
   };
 
   // ==========================================================================
