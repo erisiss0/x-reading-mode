@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X/Twitter 極簡閱讀模式
 // @namespace    https://github.com/erisiss0/x-reading-mode
-// @version      1.2.0
+// @version      1.2.1
 // @description  開啟 X 即進入置中單欄極簡閱讀模式，左／右／頂三側改為滑鼠靠邊自動滑出的懸浮抽屜，內頁支援左側空白區點擊返回（窄視窗自動回退懸浮按鈕），並抑制廣告與互動雜訊。
 // @author       erisiss0
 // @homepageURL  https://github.com/erisiss0/x-reading-mode
@@ -369,7 +369,7 @@
     :root[data-tm-drawer-right="open"] #${GUTTER_BACK_ID},
     :root[data-tm-drawer-top="open"] #${GUTTER_BACK_ID},
     :root:has(:fullscreen) #${GUTTER_BACK_ID},
-    :root:has(#layers :is([role="dialog"], [role="menu"], [role="listbox"], [data-testid="swipe-to-dismiss"]), [data-base-ui-portal] :is([role="dialog"], [role="menu"], [role="listbox"])) #${GUTTER_BACK_ID} {
+    :root:has(#layers :is([role="dialog"], [data-testid="swipe-to-dismiss"]), [data-base-ui-portal] [role="dialog"]) #${GUTTER_BACK_ID} {
       display: none !important;
       pointer-events: none !important;
     }
@@ -1466,6 +1466,15 @@
     }, { passive: true, signal: rootSignal });
     w.addEventListener('scrollend', onScrollEnd, { passive: true, signal: rootSignal });
     w.addEventListener('resize', () => syncRootState(), { passive: true, signal: rootSignal });
+    w.addEventListener('blur', closeAllDrawers, { signal: rootSignal });
+    d.addEventListener('visibilitychange', () => {
+      if (d.visibilityState === 'hidden') {
+        closeAllDrawers();
+      } else {
+        closeAllDrawers();
+        scheduleSync(0);
+      }
+    }, { signal: rootSignal });
 
     let lastPath = location.pathname;
     let settleTimer = 0;
