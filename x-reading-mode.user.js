@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         X/Twitter 極簡閱讀模式
 // @namespace    https://github.com/erisiss0/x-reading-mode
-// @version      1.1.0
-// @description  開啟 X 即進入置中單欄極簡閱讀模式，左／右／頂三側改為滑鼠靠邊自動滑出的懸浮抽屜，內頁於左側提供可自由調整高度的極簡懸浮返回按鈕，並抑制廣告與互動雜訊。
+// @version      1.2.0
+// @description  開啟 X 即進入置中單欄極簡閱讀模式，左／右／頂三側改為滑鼠靠邊自動滑出的懸浮抽屜，內頁支援左側空白區點擊返回（窄視窗自動回退懸浮按鈕），並抑制廣告與互動雜訊。
 // @author       erisiss0
 // @homepageURL  https://github.com/erisiss0/x-reading-mode
 // @supportURL   https://github.com/erisiss0/x-reading-mode/issues
@@ -37,9 +37,22 @@
   // ==========================================================================
   // 1. Settings & Root State
   // ==========================================================================
-  const DEFAULTS = Object.freeze({ enabled: true, readingWidth: 960, fontScale: 1.05, backBtnY: 0 });
-  const LIMITS = Object.freeze({ readingWidth: [680, 1200], fontScale: [1.0, 1.25], backBtnY: [0, 100] });
+  const DEFAULTS = Object.freeze({
+    enabled: true,
+    readingWidth: 960,
+    fontScale: 1.05,
+    backBtnY: 0,
+    gutterBack: true,
+  });
+  const LIMITS = Object.freeze({
+    readingWidth: [680, 1100],
+    fontScale: [1.0, 1.25],
+    backBtnY: [0, 100],
+  });
   const EXEMPT_PREFIXES = ['/messages', '/settings', '/i/chat'];
+  const EDGE_HOTZONE_PX = 14;
+  const GUTTER_BUFFER_PX = 20;
+  const GUTTER_MIN_WIDTH_PX = 48;
 
   const clampNum = (val, [min, max], def, digits = 0) => {
     const n = Number(val);
@@ -48,17 +61,21 @@
     return digits ? Math.round(clamped * 10 ** digits) / 10 ** digits : Math.round(clamped);
   };
 
+  const readBool = (key, def) => {
+    const raw = GM_getValue(key, def);
+    return typeof raw === 'boolean' ? raw : def;
+  };
+
   const settings = {
-    enabled: typeof GM_getValue('enabled', DEFAULTS.enabled) === 'boolean'
-      ? GM_getValue('enabled', DEFAULTS.enabled)
-      : DEFAULTS.enabled,
+    enabled: readBool('enabled', DEFAULTS.enabled),
     readingWidth: clampNum(GM_getValue('readingWidth', DEFAULTS.readingWidth), LIMITS.readingWidth, DEFAULTS.readingWidth),
     fontScale: clampNum(GM_getValue('fontScale', DEFAULTS.fontScale), LIMITS.fontScale, DEFAULTS.fontScale, 2),
     backBtnY: clampNum(GM_getValue('backBtnY', DEFAULTS.backBtnY), LIMITS.backBtnY, DEFAULTS.backBtnY),
+    gutterBack: readBool('gutterBack', DEFAULTS.gutterBack),
   };
 
   const saveSetting = (key, value) => {
-    const clean = key === 'enabled'
+    const clean = (key === 'enabled' || key === 'gutterBack')
       ? Boolean(value)
       : clampNum(value, LIMITS[key], DEFAULTS[key], key === 'fontScale' ? 2 : 0);
     settings[key] = clean;
@@ -72,6 +89,13 @@
   const isHomePath = () => location.pathname === '/' || location.pathname === '/home';
   const isReadingActive = () => settings.enabled && !isExemptPath();
 
+  const isGutterBackReady = () => {
+    if (!isReadingActive() || !settings.gutterBack) return false;
+    const vw = d.documentElement?.clientWidth || w.innerWidth || 0;
+    const usableLeftGutter = (vw - settings.readingWidth) / 2 - EDGE_HOTZONE_PX - GUTTER_BUFFER_PX;
+    return usableLeftGutter >= GUTTER_MIN_WIDTH_PX;
+  };
+
   const syncRootState = () => {
     const root = d.documentElement;
     if (!root) return;
@@ -79,6 +103,7 @@
     const setVar = (k, v) => { if (root.style.getPropertyValue(k) !== v) root.style.setProperty(k, v); };
     setAttr('data-tm-reading', isReadingActive() ? '1' : '0');
     setAttr('data-tm-home', isHomePath() ? '1' : '0');
+    setAttr('data-tm-gutter-back', isGutterBackReady() ? '1' : '0');
     setVar('--tm-reading-width', `${settings.readingWidth}px`);
     setVar('--tm-font-scale', String(settings.fontScale));
     setVar('--tm-back-y', String(settings.backBtnY));
@@ -103,6 +128,7 @@
   const CUSTOM_LIKES_ID = 'custom-likes-nav-item';
   const READING_TOGGLE_ID = 'tm-reading-toggle-nav-item';
   const FLOATING_BACK_ID = 'tm-floating-back-btn';
+  const GUTTER_BACK_ID = 'tm-back-zone-left';
   const BACK_POS_POPOVER_ID = 'tm-back-pos-popover';
   const BACK_BTN_SIZE = 44;
   const BACK_BTN_MARGIN = 20;
@@ -274,11 +300,81 @@
     /* Invisible edge hotzones */
     .tm-edge-hotzone { position: fixed; z-index: 890; background: transparent; display: none; }
     :root[data-tm-reading="1"] .tm-edge-hotzone { display: block; }
-    #${EDGE_IDS.left}  { inset-block: 0; inset-inline-start: 0; inline-size: 14px; }
-    #${EDGE_IDS.right} { inset-block: 0; inset-inline-end: 0; inline-size: 14px; }
-    #${EDGE_IDS.top}   { inset-block-start: 0; inset-inline: 0; margin-inline: auto; inline-size: min(var(--tm-reading-width, 960px), 100%); block-size: 14px; }
+    #${EDGE_IDS.left}  { inset-block: 0; inset-inline-start: 0; inline-size: ${EDGE_HOTZONE_PX}px; }
+    #${EDGE_IDS.right} { inset-block: 0; inset-inline-end: 0; inline-size: ${EDGE_HOTZONE_PX}px; }
+    #${EDGE_IDS.top}   { inset-block-start: 0; inset-inline: 0; margin-inline: auto; inline-size: min(var(--tm-reading-width, 960px), 100%); block-size: ${EDGE_HOTZONE_PX}px; }
 
-    /* Floating back button (left edge, user-adjustable height via slider or vertical drag) */
+    /* Left blank gutter click-to-back zone (between left hotzone and reading column buffer) */
+    #${GUTTER_BACK_ID} {
+      position: fixed;
+      inset-block: 0;
+      inset-inline-start: ${EDGE_HOTZONE_PX}px;
+      inline-size: max(0px, calc((100% - var(--tm-reading-width, 960px)) / 2 - ${EDGE_HOTZONE_PX + GUTTER_BUFFER_PX}px));
+      z-index: 870;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      color-scheme: light dark;
+      cursor: pointer;
+      user-select: none;
+      pointer-events: none;
+      transition: background-color 180ms ease;
+    }
+    #${GUTTER_BACK_ID}::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        to right,
+        light-dark(rgb(15 20 25 / 0.05), rgb(255 255 255 / 0.055)),
+        transparent 88%
+      );
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+    }
+    #${GUTTER_BACK_ID} .tm-gutter-hint {
+      position: relative;
+      display: grid;
+      place-items: center;
+      inline-size: 40px;
+      block-size: 40px;
+      border-radius: 9999px;
+      border: 1px solid light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.14));
+      color: light-dark(rgb(15 20 25 / 0.72), rgb(231 233 234 / 0.78));
+      background-color: light-dark(rgb(255 255 255 / 0.72), rgb(22 27 34 / 0.72));
+      backdrop-filter: blur(8px);
+      font-size: 18px;
+      opacity: 0;
+      translate: 6px 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, translate 180ms cubic-bezier(0.22, 1, 0.36, 1), scale 120ms ease;
+    }
+    :root[data-tm-reading="1"][data-tm-can-back="1"][data-tm-gutter-back="1"] #${GUTTER_BACK_ID} {
+      display: flex;
+      pointer-events: auto;
+    }
+    :root[data-tm-reading="1"][data-tm-can-back="1"][data-tm-gutter-back="1"] #${GUTTER_BACK_ID}:hover::before {
+      opacity: 1;
+    }
+    :root[data-tm-reading="1"][data-tm-can-back="1"][data-tm-gutter-back="1"] #${GUTTER_BACK_ID}:hover .tm-gutter-hint {
+      opacity: 0.85;
+      translate: 0 0;
+    }
+    :root[data-tm-reading="1"][data-tm-can-back="1"][data-tm-gutter-back="1"] #${GUTTER_BACK_ID}:active .tm-gutter-hint {
+      scale: 0.92;
+    }
+    :root[data-tm-drawer-left="open"] #${GUTTER_BACK_ID},
+    :root[data-tm-drawer-right="open"] #${GUTTER_BACK_ID},
+    :root[data-tm-drawer-top="open"] #${GUTTER_BACK_ID},
+    :root:has(:fullscreen) #${GUTTER_BACK_ID},
+    :root:has(#layers :is([role="dialog"], [role="menu"], [role="listbox"], [data-testid="swipe-to-dismiss"]), [data-base-ui-portal] :is([role="dialog"], [role="menu"], [role="listbox"])) #${GUTTER_BACK_ID} {
+      display: none !important;
+      pointer-events: none !important;
+    }
+
+    /* Floating back button (fallback when gutter-back is disabled or viewport is narrow) */
     #${FLOATING_BACK_ID} {
       position: fixed;
       inset-block-end: clamp(${BACK_BTN_MARGIN}px, calc(${BACK_BTN_MARGIN}px + (100dvh - ${BACK_BTN_MARGIN * 2 + BACK_BTN_SIZE}px) * var(--tm-back-y, 0) / 100), max(${BACK_BTN_MARGIN}px, calc(100dvh - ${BACK_BTN_MARGIN + BACK_BTN_SIZE}px)));
@@ -315,20 +411,20 @@
       box-shadow: 0 8px 24px rgb(0 0 0 / 0.3) !important;
       transition: none !important;
     }
-    :root[data-tm-reading="1"][data-tm-can-back="1"] #${FLOATING_BACK_ID} {
+    :root[data-tm-reading="1"][data-tm-can-back="1"][data-tm-gutter-back="0"] #${FLOATING_BACK_ID} {
       opacity: 0.45;
       visibility: visible;
       pointer-events: auto;
       scale: 1;
     }
-    :root[data-tm-reading="1"][data-tm-can-back="1"] #${FLOATING_BACK_ID}:is(:hover, :focus-visible) {
+    :root[data-tm-reading="1"][data-tm-can-back="1"][data-tm-gutter-back="0"] #${FLOATING_BACK_ID}:is(:hover, :focus-visible) {
       opacity: 1;
       scale: 1.06;
       background-color: light-dark(rgb(255 255 255 / 0.98), rgb(32 39 49 / 0.98));
       box-shadow: 0 6px 20px rgb(0 0 0 / 0.26);
       outline: none;
     }
-    :root[data-tm-reading="1"][data-tm-can-back="1"] #${FLOATING_BACK_ID}:active {
+    :root[data-tm-reading="1"][data-tm-can-back="1"][data-tm-gutter-back="0"] #${FLOATING_BACK_ID}:active {
       scale: 0.96;
     }
     :root[data-tm-drawer-left="open"] #${FLOATING_BACK_ID},
@@ -644,17 +740,7 @@
     if (persist) registerMenus();
   };
 
-  const onFloatingBackClick = e => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (suppressBackClick) {
-      suppressBackClick = false;
-      return;
-    }
-    if (d.documentElement?.getAttribute('data-tm-back-preview') === '1'
-      && d.documentElement?.getAttribute('data-tm-can-back') !== '1') {
-      return;
-    }
+  const triggerBackNavigation = () => {
     const nativeBtn = findNativeBackButton();
     if (nativeBtn?.isConnected) {
       nativeBtn.click();
@@ -670,6 +756,60 @@
         location.href = '/home';
       }
     }
+  };
+
+  const onFloatingBackClick = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (suppressBackClick) {
+      suppressBackClick = false;
+      return;
+    }
+    if (d.documentElement?.getAttribute('data-tm-back-preview') === '1'
+      && d.documentElement?.getAttribute('data-tm-can-back') !== '1') {
+      return;
+    }
+    triggerBackNavigation();
+  };
+
+  const mountLeftGutterBackZone = () => {
+    let zone = d.getElementById(GUTTER_BACK_ID);
+    if (!zone) {
+      zone = d.createElement('div');
+      zone.id = GUTTER_BACK_ID;
+      zone.setAttribute('role', 'button');
+      zone.setAttribute('tabindex', '-1');
+      zone.setAttribute('aria-label', `${BACK_LABEL}（點擊左側空白區返回上一層）`);
+      zone.setAttribute('title', `${BACK_LABEL}（點擊空白處返回）`);
+
+      const hint = d.createElement('span');
+      hint.className = 'tm-gutter-hint';
+      hint.setAttribute('aria-hidden', 'true');
+      hint.appendChild(createSvgIcon(ICONS.arrowLeft, true));
+      zone.appendChild(hint);
+      d.body.appendChild(zone);
+    }
+
+    let hadSelectionOnDown = false;
+    zone.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      hadSelectionOnDown = Boolean(w.getSelection?.()?.toString().trim());
+    }, { signal: rootSignal });
+
+    zone.addEventListener('click', e => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (hadSelectionOnDown) {
+        hadSelectionOnDown = false;
+        return;
+      }
+      if (!isGutterBackReady() || d.documentElement?.getAttribute('data-tm-can-back') !== '1') return;
+      if (hasVisiblePopup()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      triggerBackNavigation();
+    }, { signal: rootSignal });
+
+    rootSignal.addEventListener('abort', () => zone.remove(), { once: true });
   };
 
   const mountFloatingBackButton = () => {
@@ -771,7 +911,7 @@
 
     const hint = d.createElement('p');
     hint.className = 'tm-pos-hint';
-    hint.textContent = '橫座標固定於左側；亦可直接上下拖曳按鈕微調。';
+    hint.textContent = '橫座標固定於左側；僅於關閉空白區返回或窄視窗時顯示。';
 
     const actions = d.createElement('div');
     actions.className = 'tm-pos-actions';
@@ -1182,7 +1322,7 @@
 
   const hasVisiblePopup = () => {
     const nodes = d.querySelectorAll(
-      '[data-base-ui-portal] :is([role="menu"], [role="listbox"], [role="dialog"], [data-testid="typeaheadDropdown"]), #layers :is([role="menu"], [role="listbox"], [role="dialog"], [data-testid="typeaheadDropdown"])'
+      '[data-base-ui-portal] :is([role="menu"], [role="listbox"], [role="dialog"], [data-testid="typeaheadDropdown"]), #layers :is([role="menu"], [role="listbox"], [role="dialog"], [data-testid="typeaheadDropdown"], [data-testid="swipe-to-dismiss"])'
     );
     for (const node of nodes) {
       if (node.closest('[data-testid="HoverCard"]')) continue;
@@ -1325,6 +1465,7 @@
       scrollIdleTimer = setTimeout(onScrollEnd, 160);
     }, { passive: true, signal: rootSignal });
     w.addEventListener('scrollend', onScrollEnd, { passive: true, signal: rootSignal });
+    w.addEventListener('resize', () => syncRootState(), { passive: true, signal: rootSignal });
 
     let lastPath = location.pathname;
     let settleTimer = 0;
@@ -1367,6 +1508,12 @@
     registerMenus();
   }
 
+  function toggleGutterBack() {
+    saveSetting('gutterBack', !settings.gutterBack);
+    syncRootState();
+    registerMenus();
+  }
+
   function promptSetting(key, title, unit = '') {
     const [min, max] = LIMITS[key];
     const raw = w.prompt(`${title}（${min}–${max}${unit}，預設 ${DEFAULTS[key]}）：`, String(settings[key]));
@@ -1380,6 +1527,7 @@
     if (typeof GM_unregisterMenuCommand === 'function') menuIds.forEach(GM_unregisterMenuCommand);
     menuIds = [
       GM_registerMenuCommand(`${settings.enabled ? '✓' : '○'} 閱讀模式（目前：${settings.enabled ? '開啟' : '關閉'}）`, toggleReadingMode),
+      GM_registerMenuCommand(`${settings.gutterBack ? '✓' : '○'} 左側空白點擊返回（目前：${settings.gutterBack ? '開啟' : '關閉'}）`, toggleGutterBack),
       GM_registerMenuCommand(`↔ 閱讀欄寬度：${settings.readingWidth}px`, () => promptSetting('readingWidth', '設定閱讀欄寬度', ' px')),
       GM_registerMenuCommand(`Aa 推文字級倍率：${settings.fontScale}`, () => promptSetting('fontScale', '設定推文字級倍率')),
       GM_registerMenuCommand(`↕ 返回按鈕高度：${settings.backBtnY}%`, openBackPositionPopover),
@@ -1401,6 +1549,7 @@
 
     const start = () => {
       drawers.forEach(dr => dr.mountHotzone());
+      mountLeftGutterBackZone();
       mountFloatingBackButton();
       const obs = new MutationObserver(() => scheduleSync());
       obs.observe(d.body, { childList: true, subtree: true });
