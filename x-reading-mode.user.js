@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X/Twitter 極簡閱讀模式
 // @namespace    https://github.com/erisiss0/x-reading-mode
-// @version      1.2.2
+// @version      1.2.3
 // @description  開啟 X 即進入置中單欄極簡閱讀模式，左／右／頂三側改為滑鼠靠邊自動滑出的懸浮抽屜，內頁支援左側空白區點擊返回（窄視窗自動回退懸浮按鈕），並抑制廣告與互動雜訊。
 // @author       erisiss0
 // @homepageURL  https://github.com/erisiss0/x-reading-mode
@@ -138,7 +138,7 @@
   const DRAWER_SELECTORS = Object.freeze({
     left: '[data-tm="left"]',
     right: '[data-tm="aside"], [data-tm="sidebar"]',
-    top: '[data-tm="top"], [data-tm="top-sub"]',
+    top: '[data-tm="top"], [data-tm="top-sub"], [data-tm-new-posts="1"]',
   });
   const RESERVED_PATHS = new Set([
     '/home', '/explore', '/notifications', '/messages', '/i/grok', '/i/bookmarks',
@@ -607,10 +607,10 @@
       display: none !important;
     }
 
-    /* Reposition floating "Show N posts" pill to top edge & dodge open top drawer */
+    /* Tuck "Show N posts" pill into top drawer (hidden during reading, reveals with top drawer) */
     :root[data-tm-reading="1"] [data-tm-new-posts="1"] {
       position: fixed !important;
-      inset-block-start: 12px !important;
+      inset-block-start: 0 !important;
       inset-inline-start: 50% !important;
       inset-inline-end: auto !important;
       inset-block-end: auto !important;
@@ -618,12 +618,18 @@
       max-inline-size: min(var(--tm-reading-width, 960px), calc(100vw - 32px)) !important;
       margin: 0 !important;
       transform: none !important;
-      translate: -50% 0 !important;
-      z-index: 880 !important;
-      transition: translate 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+      translate: -50% -120% !important;
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+      z-index: 895 !important;
+      transition: translate 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, visibility 160ms ease !important;
     }
     :root[data-tm-reading="1"][data-tm-drawer-top="open"] [data-tm-new-posts="1"] {
-      translate: -50% var(--tm-top-total-height, 0px) !important;
+      translate: -50% calc(var(--tm-top-total-height, 0px) + 8px) !important;
+      opacity: 1 !important;
+      visibility: visible !important;
+      pointer-events: auto !important;
     }
   `;
 
@@ -761,21 +767,29 @@
   };
 
   const triggerBackNavigation = () => {
+    const prevHref = location.href;
+    const fallbackBack = () => {
+      if (pageWindow.history.length > 1) {
+        pageWindow.history.back();
+      } else {
+        try {
+          pageWindow.history.pushState({}, '', '/home');
+          pageWindow.dispatchEvent(new (pageWindow.PopStateEvent || PopStateEvent)('popstate'));
+        } catch {
+          location.href = '/home';
+        }
+      }
+    };
+
     const nativeBtn = findNativeBackButton();
     if (nativeBtn?.isConnected) {
       nativeBtn.click();
+      setTimeout(() => {
+        if (!rootSignal.aborted && location.href === prevHref) fallbackBack();
+      }, 150);
       return;
     }
-    if (pageWindow.history.length > 1) {
-      pageWindow.history.back();
-    } else {
-      try {
-        pageWindow.history.pushState({}, '', '/home');
-        pageWindow.dispatchEvent(new (pageWindow.PopStateEvent || PopStateEvent)('popstate'));
-      } catch {
-        location.href = '/home';
-      }
-    }
+    fallbackBack();
   };
 
   const onFloatingBackClick = e => {
@@ -810,22 +824,28 @@
       d.body.appendChild(zone);
     }
 
-    let hadSelectionOnDown = false;
+    // Track whether press started inside the gutter so text drag-selection from content never misfires,
+    // while stale selections (e.g. after right-click "Search the web" & tab switch) never lock out back clicks.
+    let pointerDownInZone = false;
     zone.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
-      hadSelectionOnDown = Boolean(w.getSelection?.()?.toString().trim());
+      pointerDownInZone = true;
+    }, { signal: rootSignal });
+
+    zone.addEventListener('pointercancel', () => {
+      pointerDownInZone = false;
     }, { signal: rootSignal });
 
     zone.addEventListener('click', e => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      if (hadSelectionOnDown) {
-        hadSelectionOnDown = false;
-        return;
-      }
+      const fromZone = pointerDownInZone;
+      pointerDownInZone = false;
+      if (!fromZone) return;
       if (!isGutterBackReady() || d.documentElement?.getAttribute('data-tm-can-back') !== '1') return;
       if (hasVisiblePopup()) return;
       e.preventDefault();
       e.stopPropagation();
+      w.getSelection?.()?.removeAllRanges();
       triggerBackNavigation();
     }, { signal: rootSignal });
 
@@ -888,6 +908,15 @@
 
     btn.addEventListener('pointerup', e => finishDrag(e, true), { signal: rootSignal });
     btn.addEventListener('pointercancel', e => finishDrag(e, false), { signal: rootSignal });
+    w.addEventListener('blur', () => {
+      if (dragPointerId === null) return;
+      dragPointerId = null;
+      if (isDragging) {
+        isDragging = false;
+        delete btn.dataset.tmDragging;
+        applyBackBtnY(dragStartPct, false);
+      }
+    }, { signal: rootSignal });
     btn.addEventListener('click', onFloatingBackClick, { signal: rootSignal });
     rootSignal.addEventListener('abort', () => btn.remove(), { once: true });
   };
@@ -1399,7 +1428,11 @@
     for (const node of nodes) {
       if (node.closest('[data-testid="HoverCard"]')) continue;
       const r = node.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && getComputedStyle(node).visibility !== 'hidden') return true;
+      if (r.width <= 0 || r.height <= 0) continue;
+      const cs = getComputedStyle(node);
+      if (cs.visibility !== 'hidden' && cs.display !== 'none' && cs.opacity !== '0' && cs.pointerEvents !== 'none') {
+        return true;
+      }
     }
     return false;
   };
