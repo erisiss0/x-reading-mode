@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X/Twitter 極簡閱讀模式
 // @namespace    https://github.com/erisiss0/x-reading-mode
-// @version      1.2.3
+// @version      1.2.4
 // @description  開啟 X 即進入置中單欄極簡閱讀模式，左／右／頂三側改為滑鼠靠邊自動滑出的懸浮抽屜，內頁支援左側空白區點擊返回（窄視窗自動回退懸浮按鈕），並抑制廣告與互動雜訊。
 // @author       erisiss0
 // @homepageURL  https://github.com/erisiss0/x-reading-mode
@@ -50,7 +50,8 @@
     backBtnY: [0, 100],
   });
   const EXEMPT_PREFIXES = ['/messages', '/settings', '/i/chat'];
-  const EDGE_HOTZONE_PX = 14;
+  const EDGE_HOTZONE_SIDE_PX = 8;
+  const EDGE_HOTZONE_TOP_PX = 14;
   const GUTTER_BUFFER_PX = 20;
   const GUTTER_MIN_WIDTH_PX = 48;
 
@@ -92,7 +93,7 @@
   const isGutterBackReady = () => {
     if (!isReadingActive() || !settings.gutterBack) return false;
     const vw = d.documentElement?.clientWidth || w.innerWidth || 0;
-    const usableLeftGutter = (vw - settings.readingWidth) / 2 - EDGE_HOTZONE_PX - GUTTER_BUFFER_PX;
+    const usableLeftGutter = (vw - settings.readingWidth) / 2 - EDGE_HOTZONE_SIDE_PX - GUTTER_BUFFER_PX;
     return usableLeftGutter >= GUTTER_MIN_WIDTH_PX;
   };
 
@@ -301,16 +302,16 @@
     /* Invisible edge hotzones */
     .tm-edge-hotzone { position: fixed; z-index: 890; background: transparent; display: none; }
     :root[data-tm-reading="1"] .tm-edge-hotzone { display: block; }
-    #${EDGE_IDS.left}  { inset-block: 0; inset-inline-start: 0; inline-size: ${EDGE_HOTZONE_PX}px; }
-    #${EDGE_IDS.right} { inset-block: 0; inset-inline-end: 0; inline-size: ${EDGE_HOTZONE_PX}px; }
-    #${EDGE_IDS.top}   { inset-block-start: 0; inset-inline: 0; margin-inline: auto; inline-size: min(var(--tm-reading-width, 960px), 100%); block-size: ${EDGE_HOTZONE_PX}px; }
+    #${EDGE_IDS.left}  { inset-block: 0; inset-inline-start: 0; inline-size: ${EDGE_HOTZONE_SIDE_PX}px; }
+    #${EDGE_IDS.right} { inset-block: 0; inset-inline-end: 0; inline-size: ${EDGE_HOTZONE_SIDE_PX}px; }
+    #${EDGE_IDS.top}   { inset-block-start: 0; inset-inline: 0; margin-inline: auto; inline-size: min(var(--tm-reading-width, 960px), 100%); block-size: ${EDGE_HOTZONE_TOP_PX}px; }
 
     /* Left blank gutter click-to-back zone (between left hotzone and reading column buffer) */
     #${GUTTER_BACK_ID} {
       position: fixed;
       inset-block: 0;
-      inset-inline-start: ${EDGE_HOTZONE_PX}px;
-      inline-size: max(0px, calc((100% - var(--tm-reading-width, 960px)) / 2 - ${EDGE_HOTZONE_PX + GUTTER_BUFFER_PX}px));
+      inset-inline-start: ${EDGE_HOTZONE_SIDE_PX}px;
+      inline-size: max(0px, calc((100% - var(--tm-reading-width, 960px)) / 2 - ${EDGE_HOTZONE_SIDE_PX + GUTTER_BUFFER_PX}px));
       z-index: 870;
       display: none;
       align-items: center;
@@ -1418,7 +1419,7 @@
   // ==========================================================================
   // 6. 3-Way Edge Drawer Controller
   // ==========================================================================
-  const OPEN_DELAY_MS = 150;
+  const OPEN_DELAY_MS = Object.freeze({ left: 300, right: 300, top: 150 });
   const CLOSE_DELAY_MS = 250;
 
   const hasVisiblePopup = () => {
@@ -1470,7 +1471,7 @@
         if (side === 'top') syncTopMetrics();
         isOpen = true;
         d.documentElement?.setAttribute(attr, 'open');
-      }, OPEN_DELAY_MS);
+      }, OPEN_DELAY_MS[side]);
     };
 
     const scheduleClose = () => {
